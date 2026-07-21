@@ -1,0 +1,387 @@
+-- allium: 3
+-- meridian-facility.allium
+
+-- Scope: Covenant compliance monitoring for the Meridian Industrial Services
+--   $240,000,000 senior secured unitranche term loan facility (Credit
+--   Agreement dated March 14, 2025, among Meridian Industrial Services, LLC
+--   as Borrower, Meridian Industrial Holdings, LLC as Holdings, the Lenders,
+--   and Northbridge Credit Partners, LLC as Administrative Agent).
+-- Includes:
+--   - Financial covenant testing and the compliance certificate cycle
+--     (Article V, Section 6.02)
+--   - The Borrower's equity Cure Right (Section 8.03)
+--   - Available Amount / negative covenant basket tracking, to the extent it
+--     depends on Consolidated EBITDA and the Available Amount (Article VII)
+--     -- COARSE this session, structure only
+--   - Loan mechanics: funding, amortization, interest, prepayments
+--     (Article II) -- COARSE this session, structure only
+-- Excludes:
+--   - Representations and Warranties (Article III) and Conditions Precedent
+--     (Article IV) -- one-time closing mechanics, no ongoing system behaviour
+--   - Events of Default and Remedies (Article VIII) beyond the Financial
+--     Covenant Default / Cure Right interaction -- deferred to a future spec
+--   - Miscellaneous (Article IX) -- notices, amendments, assignments,
+--     governing law -- legal boilerplate, no ongoing system behaviour
+-- Dependencies: none. Single-facility, single-borrower deal; no external specs.
+--
+-- Depth: the TestPeriod / compliance certificate / Cure Right cycle is
+--   developed in full this session. AvailableAmountUtilization and TermLoan
+--   are coarse (fields and lifecycle only) pending a follow-up session.
+
+------------------------------------------------------------
+-- Given
+------------------------------------------------------------
+
+given {
+    borrower: Borrower
+    agent: AdministrativeAgent
+    sponsor: Sponsor
+    term_loan: TermLoan
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+entity Borrower {
+    name: String
+}
+
+entity AdministrativeAgent {
+    name: String
+}
+
+entity Sponsor {
+    name: String
+}
+
+entity TestPeriod {
+    -- Section 1.01 "Test Period": the trailing four consecutive Fiscal
+    -- Quarters ending on this date. One TestPeriod instance is created per
+    -- Fiscal Quarter end (quarterly cadence); `previous` chains to the
+    -- immediately preceding quarter's TestPeriod.
+    ends_on: Timestamp
+    is_fiscal_year_end: Boolean
+    previous: TestPeriod?
+
+    status: awaiting_financials | financials_delivered | compliant | breached | cured | uncured
+
+    transitions status {
+        awaiting_financials -> financials_delivered
+        financials_delivered -> compliant
+        financials_delivered -> breached
+        breached -> cured
+        breached -> uncured
+        terminal: compliant, cured, uncured
+    }
+
+    -- Compliance Certificate line items (Exhibit C), asserted by the
+    -- Borrower's Financial Officer. These are the atomic inputs; Consolidated
+    -- EBITDA, the Leverage Ratio and the Available Amount are all derived
+    -- from them, not entered directly.
+    delivered_at: Timestamp when status != awaiting_financials
+    consolidated_net_income: Decimal when status != awaiting_financials
+    consolidated_interest_expense: Decimal when status != awaiting_financials
+    income_tax_provision: Decimal when status != awaiting_financials
+    depreciation_and_amortization: Decimal when status != awaiting_financials
+    non_cash_charges: Decimal when status != awaiting_financials
+    transaction_and_acquisition_fees: Decimal when status != awaiting_financials
+    restructuring_and_integration_costs: Decimal when status != awaiting_financials
+    run_rate_cost_savings_proposed: Decimal when status != awaiting_financials
+    non_cash_and_nonrecurring_gains: Decimal when status != awaiting_financials
+    consolidated_total_debt_gross: Decimal when status != awaiting_financials
+    unrestricted_cash: Decimal when status != awaiting_financials
+
+    -- Cure Right (Section 8.03). Snapshotted once, at the moment the period
+    -- is found breached -- not recomputed live -- since the underlying
+    -- formula depends on `now` via Business Day arithmetic.
+    cure_expiration_date: Timestamp?
+    cure_notice_deadline: Timestamp?
+    max_cure_amount_needed: Decimal?
+    cure_notice_given_at: Timestamp?
+    cure_amount: Decimal?
+    cure_received_at: Timestamp?
+
+    -- Derived: Consolidated EBITDA (Section 1.01), before any Cure Amount
+    -- addback. This is the value used everywhere EXCEPT the Financial
+    -- Covenant test itself (pricing grid, Excess Cash Flow, Available
+    -- Amount, negative covenant baskets) -- see Section 8.03(d)(v).
+    ebitda_before_run_rate_addback:
+        consolidated_net_income
+        + consolidated_interest_expense
+        + income_tax_provision
+        + depreciation_and_amortization
+        + non_cash_charges
+        + transaction_and_acquisition_fees
+        + restructuring_and_integration_costs
+        - non_cash_and_nonrecurring_gains
+        when status != awaiting_financials
+
+    capped_run_rate_savings: cap_run_rate_addback(ebitda_before_run_rate_addback, run_rate_cost_savings_proposed)
+        when status != awaiting_financials
+
+    consolidated_ebitda: ebitda_before_run_rate_addback + capped_run_rate_savings
+        when status != awaiting_financials
+
+    consolidated_total_debt_net:
+        consolidated_total_debt_gross
+        - (if unrestricted_cash <= config.unrestricted_cash_netting_cap: unrestricted_cash else: config.unrestricted_cash_netting_cap)
+        when status != awaiting_financials
+
+    -- Derived: Cure Amount addback inherited from up to three preceding
+    -- linked Test Periods whose own Cure Right window still covers this
+    -- period (Section 8.03(d)(v)). Excludes this period's own cure_amount --
+    -- callers add that explicitly, since it may not exist yet at test time.
+    inherited_cure_addback: inherited_cure_addback(this)
+        when status != awaiting_financials
+
+    -- Derived: Consolidated EBITDA solely for purposes of the Financial
+    -- Covenant test (Section 8.03(c)). Not used anywhere else.
+    covenant_ebitda:
+        consolidated_ebitda
+        + inherited_cure_addback
+        + (if cure_received_at != null: cure_amount else: 0)
+        when status != awaiting_financials
+
+    consolidated_total_net_leverage_ratio: consolidated_total_debt_net / covenant_ebitda
+        when status != awaiting_financials
+
+    -- Derived: Section 5.01 pricing grid, keyed off this period's end date.
+    max_permitted_leverage_ratio: max_permitted_leverage_ratio_for(ends_on)
+
+    is_within_covenant: consolidated_total_net_leverage_ratio <= max_permitted_leverage_ratio
+        when status != awaiting_financials
+
+    statements_due_date: ends_on + (if is_fiscal_year_end: config.annual_statement_deadline else: config.interim_statement_deadline)
+}
+
+-- COARSE -- structure only, deferred to a follow-up elicitation session.
+entity AvailableAmountUtilization {
+    kind: restricted_payment | investment | junior_indebtedness_prepayment
+    amount: Decimal
+    as_of: TestPeriod
+    made_at: Timestamp
+}
+
+-- COARSE -- structure only, deferred to a follow-up elicitation session.
+entity TermLoan {
+    original_principal: Decimal
+    outstanding_principal: Decimal
+    status: funded | amortizing | repaid
+
+    transitions status {
+        funded -> amortizing
+        amortizing -> repaid
+        terminal: repaid
+    }
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    interim_statement_deadline: Duration = 45.days
+    annual_statement_deadline: Duration = 90.days
+    cure_notice_lead_business_days: Integer = 5
+    cure_expiration_business_days: Integer = 10
+    unrestricted_cash_netting_cap: Decimal = 30_000_000
+    max_lifetime_cure_rights: Integer = 5
+    min_cure_free_quarters_per_rolling_four: Integer = 2
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule SubmitComplianceCertificate {
+    when: SubmitComplianceCertificate(
+        borrower, test_period,
+        net_income, interest_expense, tax_provision, d_and_a,
+        non_cash_charges, transaction_fees, restructuring_costs,
+        run_rate_savings, non_cash_gains,
+        total_debt_gross, unrestricted_cash
+    )
+    requires: test_period.status = awaiting_financials
+    ensures:
+        test_period.status = financials_delivered
+        test_period.delivered_at = now
+        test_period.consolidated_net_income = net_income
+        test_period.consolidated_interest_expense = interest_expense
+        test_period.income_tax_provision = tax_provision
+        test_period.depreciation_and_amortization = d_and_a
+        test_period.non_cash_charges = non_cash_charges
+        test_period.transaction_and_acquisition_fees = transaction_fees
+        test_period.restructuring_and_integration_costs = restructuring_costs
+        test_period.run_rate_cost_savings_proposed = run_rate_savings
+        test_period.non_cash_and_nonrecurring_gains = non_cash_gains
+        test_period.consolidated_total_debt_gross = total_debt_gross
+        test_period.unrestricted_cash = unrestricted_cash
+}
+
+rule EvaluateCovenantCompliance {
+    when: test_period: TestPeriod.status transitions_to financials_delivered
+    ensures:
+        if test_period.is_within_covenant:
+            test_period.status = compliant
+        else:
+            let due_or_delivered =
+                if test_period.delivered_at <= test_period.statements_due_date: test_period.delivered_at
+                else: test_period.statements_due_date
+            let expiration = add_business_days(due_or_delivered, config.cure_expiration_business_days)
+            test_period.status = breached
+            test_period.cure_expiration_date = expiration
+            test_period.cure_notice_deadline = subtract_business_days(expiration, config.cure_notice_lead_business_days)
+            test_period.max_cure_amount_needed =
+                (test_period.consolidated_total_debt_net / test_period.max_permitted_leverage_ratio)
+                - (test_period.consolidated_ebitda + test_period.inherited_cure_addback)
+}
+
+rule BorrowerGivesCureNotice {
+    when: GiveCureNotice(sponsor, test_period)
+    requires:
+        test_period.status = breached
+        test_period.cure_notice_given_at = null
+        now <= test_period.cure_notice_deadline
+    ensures:
+        test_period.cure_notice_given_at = now
+}
+
+rule SponsorFundsCure {
+    when: FundCureAmount(sponsor, test_period, amount)
+    requires:
+        test_period.status = breached
+        test_period.cure_notice_given_at != null
+        now <= test_period.cure_expiration_date
+        amount <= test_period.max_cure_amount_needed
+        cure_rights_used_lifetime(test_period) < config.max_lifetime_cure_rights
+        cure_frequency_cap_satisfied(test_period)
+    ensures:
+        test_period.cure_amount = amount
+        test_period.cure_received_at = now
+        if test_period.is_within_covenant:
+            test_period.status = cured
+}
+
+rule CureRightExpiresUnexercised {
+    when: test_period: TestPeriod.cure_expiration_date <= now
+    requires: test_period.status = breached
+    ensures:
+        test_period.status = uncured
+        FinancialCovenantDefaultConfirmed(test_period: test_period)
+}
+
+rule CreateNextTestPeriod {
+    when: current: TestPeriod.ends_on <= now
+    requires: not exists TestPeriod{previous: current}
+    ensures:
+        TestPeriod.created(
+            ends_on: next_quarter_end(current.ends_on),
+            is_fiscal_year_end: is_december_quarter_end(next_quarter_end(current.ends_on)),
+            previous: current,
+            status: awaiting_financials
+        )
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant CureRequiresNotice {
+    for tp in TestPeriods:
+        tp.cure_received_at != null implies tp.cure_notice_given_at != null
+}
+
+invariant CuredImpliesFunded {
+    for tp in TestPeriods:
+        tp.status = cured implies tp.cure_received_at != null
+}
+
+invariant LifetimeCureCapRespected {
+    for tp in TestPeriods:
+        tp.cure_received_at != null implies cure_rights_used_lifetime(tp) <= config.max_lifetime_cure_rights
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface BorrowerComplianceReporting {
+    facing borrower: Borrower
+
+    context test_period: TestPeriod where status = awaiting_financials or status = breached
+
+    exposes:
+        test_period.ends_on
+        test_period.statements_due_date
+        test_period.cure_expiration_date when status = breached
+        test_period.cure_notice_deadline when status = breached
+        test_period.max_cure_amount_needed when status = breached
+
+    provides:
+        SubmitComplianceCertificate(
+            borrower, test_period,
+            net_income, interest_expense, tax_provision, d_and_a,
+            non_cash_charges, transaction_fees, restructuring_costs,
+            run_rate_savings, non_cash_gains,
+            total_debt_gross, unrestricted_cash
+        ) when test_period.status = awaiting_financials
+
+    timeout:
+        CureRightExpiresUnexercised when status = breached
+}
+
+surface SponsorCureRight {
+    facing sponsor: Sponsor
+
+    context test_period: TestPeriod where status = breached
+
+    exposes:
+        test_period.max_cure_amount_needed
+        test_period.cure_notice_deadline
+        test_period.cure_expiration_date
+        test_period.cure_notice_given_at
+
+    provides:
+        GiveCureNotice(sponsor, test_period)
+        FundCureAmount(sponsor, test_period, amount)
+}
+
+surface AgentComplianceMonitoring {
+    facing agent: AdministrativeAgent
+
+    context test_period: TestPeriod
+
+    exposes:
+        test_period.status
+        test_period.consolidated_total_net_leverage_ratio when status in {compliant, breached, cured, uncured}
+        test_period.max_permitted_leverage_ratio when status in {compliant, breached, cured, uncured}
+        test_period.cure_notice_given_at when status in {breached, cured, uncured}
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred EventsOfDefault.handle -- see: a future events-of-default.allium.
+    -- Consumes FinancialCovenantDefaultConfirmed and governs acceleration,
+    -- foreclosure and all other Article VIII remedies. Out of scope this
+    -- session by explicit decision (see header).
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "If a Specified Equity Contribution is insufficient to restore compliance, may the Borrower/Sponsor make a second contribution before the Cure Expiration Date, or is the Cure Right exhausted for that Test Period once any amount has been received? Section 8.03 is silent on multiple contributions within one window."
+
+open question "Section 8.03(b)'s 'earlier of (i) required delivery date or (ii) actual delivery date' can produce a Cure Expiration Date in the past when financial statements are delivered late (itself a separate covenant breach under Section 8.01(c), out of scope this session). Is this the intended reading, or should late delivery extend rather than compress the cure window?"
+
+open question "Non-delivery of financial statements entirely (Borrower never submits a Compliance Certificate) leaves a TestPeriod in awaiting_financials indefinitely in this spec. The resulting Other Covenant Default under Section 8.01(c) after 30 days' notice is out of scope this session -- deferred to EventsOfDefault."
+
+open question "Business Day calendar (add_business_days, subtract_business_days) and fiscal calendar helpers (next_quarter_end, is_december_quarter_end) are black-boxed. Confirm whether a NYC bank holiday calendar needs to be an explicit, versioned input to this spec rather than an opaque function."
+
+open question "cap_run_rate_addback resolves the self-referential 25%-of-post-addback-EBITDA cap in the Section 1.01 'Consolidated EBITDA' proviso algebraically. Confirm the intended algebraic resolution (addback = min(proposed, 0.25/(0.75) x pre-addback EBITDA)) matches deal counsel's interpretation before this is implemented."
+
+open question "cure_rights_used_lifetime and cure_frequency_cap_satisfied both walk the full `previous` chain from a given TestPeriod. Confirm this is acceptable versus maintaining an explicit running counter on each TestPeriod (would avoid unbounded chain traversal as the facility ages toward its 2032 maturity)."
+
+open question "AvailableAmountUtilization and TermLoan are coarse placeholders. Available Amount needs: Starter Amount, the 50%-of-cumulative-EBITDA-over-1.4x-cumulative-Fixed-Charges build, Available Equity Amount, Retained Excess Cash Flow, and utilization tracking (Section 1.01, 6.02(c)). TermLoan needs: amortization schedule, Applicable Margin / pricing grid (tied to TestPeriod.consolidated_total_net_leverage_ratio), optional/mandatory prepayments and premiums (Section 2.02-2.07). Both deferred to a follow-up session."

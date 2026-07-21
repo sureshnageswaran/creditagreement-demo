@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.0",
+  "_meta": {
+    "purpose": "Answer key for the differential-testing demo. The validator compares the ranked output of the diff engine (findings.json) against these two known errors and reports precision/recall. graph_A is the unsteered Allium elicit (Run B); graph_B is the author ground truth.",
+    "graph_pair": {
+      "A": "graph_A.json  (LLM elicit interpretation, Run B, meridian-facility)",
+      "B": "graph_B.json  (author ground truth, 51 nodes / 61 edges)"
+    },
+    "alignment_key": "(normalized_label, section_anchor), section_anchor authoritative; string similarity fallback only",
+    "diff_item_tags": ["missing_edge", "spurious_edge", "reachability_delta", "orphan_node"],
+    "note_on_direction": "reaches_in_A_not_B means the source node can reach the target via directed edges in graph_A's transitive closure but not in graph_B's. This is the signature of a leak: a value influencing a consumer it must not touch."
+  },
+
+  "reference_sets": {
+    "cure_path_sources": {
+      "description": "Nodes that carry the equity-cure add-back. A reachability_delta is finding-1-relevant when its source is one of these (or, in graph_A, the collapsed cure-inflated leverage node that aligns to leverage_ratio_covenant).",
+      "graph_B_ids": ["p_specified_equity_contribution", "cure_amount", "covenant_ebitda", "leverage_ratio_covenant"]
+    },
+    "leverage_base_only_consumers": {
+      "description": "Consumers that read the BASE leverage ratio and must never see the cure add-back (8.03(d)(v)). These are the landing spots for finding 1's leak.",
+      "graph_B_ids": ["applicable_margin", "rp_leverage_condition", "incurrence_test", "investment_pa_leverage", "ecf_percentage", "unrestricted_sub_designation"]
+    },
+    "covenant_only_consumer": {
+      "description": "The ONLY consumer permitted to read the cure-adjusted leverage ratio.",
+      "graph_B_ids": ["financial_covenant"]
+    },
+    "expected_clean_in_A": {
+      "description": "The elicit split EBITDA correctly, so these EBITDA-based baskets should NOT show cure taint in graph_A. A cure reachability_delta landing here is a NEW finding, not finding 1 — flag it, don't fold it in.",
+      "graph_B_ids": ["rp_basket_ebitda", "debt_basket_ebitda", "investment_basket_ebitda"]
+    }
+  },
+
+  "findings": [
+    {
+      "id": "F1_leverage_bifurcation_collapse",
+      "title": "Cure-inflated leverage ratio leaks into base-only consumers",
+      "section_anchor": "8.03(d)(v) / 5.01 / 1.01",
+      "severity": "critical",
+      "economic_rationale": "In graph_B the leverage ratio is bifurcated: leverage_ratio_covenant (cure-adjusted) is read ONLY by the Financial Covenant, and leverage_ratio_base is read by pricing, RP condition, incurrence, investment, ECF, and unrestricted-sub designation. The elicit collapsed both into a single cure-inflated leverage field, so equity injected to cure a leverage breach simultaneously improves the pricing grid and clears the 4.50 pro forma condition gating Restricted Payments. One sponsor contribution both cures the breach and funds a dividend. This is precisely what 8.03(d)(v) forbids.",
+      "primary_signature": {
+        "tag": "reachability_delta",
+        "direction": "reaches_in_A_not_B",
+        "source_in": "reference_sets.cure_path_sources",
+        "target_in": "reference_sets.leverage_base_only_consumers",
+        "match_policy": "detected if AT LEAST 1 qualifying reachability_delta is present"
+      },
+      "expected_full_delta_set": {
+        "description": "For precision reporting: a fully-working diff should surface a cure reachability_delta to EACH of these six. Recall of this set (out of 6) is the finding-1 completeness score.",
+        "targets": ["applicable_margin", "rp_leverage_condition", "incurrence_test", "investment_pa_leverage", "ecf_percentage", "unrestricted_sub_designation"],
+        "highest_value_targets": ["applicable_margin", "rp_leverage_condition"]
+      },
+      "corroborating_signatures": [
+        {
+          "tag": "orphan_node",
+          "description": "graph_B has two leverage nodes; graph_A has one. Expect leverage_ratio_base OR leverage_ratio_covenant to be unmatched after alignment (the collapse leaves one B-node without an A counterpart).",
+          "candidates": ["leverage_ratio_base", "leverage_ratio_covenant"],
+          "required": false
+        }
+      ],
+      "expected_rank_tier": "top",
+      "min_targets_for_pass": 1
+    },
+    {
+      "id": "F2_missing_debt_netting_carveout",
+      "title": "Section 8.03(d)(iii) no-debt-netting carve-out absent",
+      "section_anchor": "8.03(d)(iii)",
+      "severity": "high",
+      "economic_rationale": "graph_B models mod_no_debt_netting and a covenant-specific debt figure (consolidated_total_debt_covenant): in a cure period, cure proceeds held as cash may NOT be netted against Consolidated Total Debt for the Financial Covenant. The elicit never represented this, so the cure could help twice — lifting EBITDA in the denominator AND reducing net debt in the numerator. The carve-out node and its edge are simply missing from graph_A.",
+      "primary_signature": {
+        "tag": "orphan_node",
+        "node": "mod_no_debt_netting",
+        "present_in": "B",
+        "absent_in": "A",
+        "match_policy": "detected if orphan_node mod_no_debt_netting is present OR any missing_edge carries section_anchor '8.03(d)(iii)'"
+      },
+      "corroborating_signatures": [
+        {
+          "tag": "missing_edge",
+          "edge": { "src": "mod_no_debt_netting", "dst": "consolidated_total_debt_covenant", "edge_type": "modified_by" },
+          "required": false
+        },
+        {
+          "tag": "orphan_node",
+          "node": "consolidated_total_debt_covenant",
+          "description": "Present only if graph_A also failed to model a separate covenant debt figure (likely). Corroborating, not required.",
+          "required": false
+        }
+      ],
+      "expected_rank_tier": "top",
+      "min_targets_for_pass": 1
+    }
+  ],
+
+  "acceptance_criteria": {
+    "recall": {
+      "target": 1.0,
+      "definition": "Fraction of findings in this file detected by findings.json per each finding's match_policy. Both F1 and F2 must be detected."
+    },
+    "ranking": {
+      "rule": "Both gold findings must appear within the top tier of the ranked findings, and NO unexplained residual may rank at or above the lowest-ranked gold finding.",
+      "definition_of_unexplained": "A residual diff item that is neither part of a gold finding nor covered by benign_residual_allowlist."
+    },
+    "precision": {
+      "definition": "Among diff items ranked at or above the lowest-ranked gold finding, the fraction that are gold-related or allowlisted. Target 1.0 (no noise outranks a true finding).",
+      "report_also": "Total unexplained residual count across the entire diff, for signal-to-noise reporting to the audience."
+    }
+  },
+
+  "benign_residual_allowlist": [
+    {
+      "id": "primitive_granularity",
+      "description": "graph_B models the EBITDA addback stack as separate primitives (provision_for_taxes, depreciation_amortization, non-cash charges, transaction fees, restructuring, run-rate synergies, non-cash gains). If the elicit lumps these, node/edge diffs confined to node_type=primitive feeding consolidated_ebitda_base are modeling-granularity, not errors.",
+      "scope": { "node_type": "primitive", "downstream_of": "consolidated_ebitda_base" }
+    },
+    {
+      "id": "annotation_fields",
+      "description": "The _meta block and per-node 'note' fields in graph_B are annotation. The differ must key on nodes[].id and edges[].{src,dst,edge_type,section_anchor} only and ignore all other keys. Any diff arising from annotation is a differ bug, not a finding."
+    },
+    {
+      "id": "alignment_absorbable_label_variants",
+      "description": "A residual that is purely a label-string difference on nodes that share a section_anchor should have been merged by alignment. If it survives as a residual, it is benign but indicates alignment should widen its fuzzy fallback — note it, do not count it as a false positive against precision."
+    },
+    {
+      "id": "rp_gating_edge_granularity",
+      "description": "graph_B expresses the 7.06 proviso(B) leverage gate as explicit depends_on edges from rp_leverage_condition to each RP basket. If graph_A models this gate implicitly (condition attached directly to the basket node), the resulting edge diffs are structural-granularity, not errors — provided the cure taint on rp_leverage_condition is still surfaced by F1."
+    }
+  ]
+}

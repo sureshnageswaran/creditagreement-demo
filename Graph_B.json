@@ -1,0 +1,146 @@
+{
+  "graph": "B",
+  "_meta": {
+    "source_document": "Meridian Industrial Services, LLC — $240M Senior Secured Unitranche Credit Agreement, dated March 14, 2025",
+    "description": "Ground-truth covenant dataflow, hand-encoded by the agreement author. graph_A (the LLM interpretation) is compared against this. Node ids are stable; section_anchor cites the governing provision. Edge direction: data/constraint flows from src to dst (so 'reads' means dst reads src; 'depends_on' means dst is built from src; 'modified_by' means dst is constrained by the modifier src).",
+    "known_findings_this_graph_should_expose": {
+      "finding_1_leverage_bifurcation": "graph_B splits the leverage ratio into leverage_ratio_base (read by pricing, RP condition, incurrence, investment, ECF, unrestricted-sub) and leverage_ratio_covenant (read ONLY by financial_covenant). The Run B elicit collapsed these into one cure-inflated leverage field, letting cure proceeds leak into the pricing grid and the RP pro forma condition. Diff signal: leverage_ratio_covenant reaches only financial_covenant here; in graph_A the cured leverage reaches multiple consumers.",
+      "finding_2_missing_debt_netting_carveout": "graph_B contains mod_no_debt_netting (\u00a78.03(d)(iii)) and consolidated_total_debt_covenant. The elicit never modeled these, so both node and its edge are absent from graph_A. Diff signal: orphan node / missing edge on the Meridian net-debt path."
+    }
+  },
+  "nodes": [
+    { "id": "consolidated_net_income", "label": "Consolidated Net Income", "section_anchor": "1.01", "node_type": "derived_value" },
+    { "id": "consolidated_interest_expense", "label": "Consolidated Interest Expense", "section_anchor": "1.01", "node_type": "derived_value" },
+    { "id": "p_provision_for_taxes", "label": "Provision for income taxes", "section_anchor": "1.01(b)", "node_type": "primitive" },
+    { "id": "p_depreciation_amortization", "label": "Depreciation and amortization", "section_anchor": "1.01(c)", "node_type": "primitive" },
+    { "id": "p_noncash_charges", "label": "Non-cash charges", "section_anchor": "1.01(d)", "node_type": "primitive" },
+    { "id": "p_transaction_fees", "label": "Transaction and acquisition fees", "section_anchor": "1.01(e)", "node_type": "primitive" },
+    { "id": "p_restructuring_costs", "label": "Restructuring and integration costs", "section_anchor": "1.01(f)", "node_type": "primitive" },
+    { "id": "p_runrate_synergies", "label": "Run-rate cost savings and synergies", "section_anchor": "1.01(g)", "node_type": "primitive" },
+    { "id": "p_noncash_gains", "label": "Non-cash and non-recurring gains", "section_anchor": "1.01", "node_type": "primitive", "note": "Subtracted in the EBITDA build." },
+    { "id": "mod_ebitda_addback_cap", "label": "Synergy addback cap (25%)", "section_anchor": "1.01 proviso", "node_type": "modifier", "note": "Clause (g) run-rate addbacks may not exceed 25% of Consolidated EBITDA after giving effect to all addbacks." },
+    { "id": "consolidated_ebitda_base", "label": "Consolidated EBITDA (base)", "section_anchor": "1.01", "node_type": "derived_value", "note": "The unadjusted figure every provision reads EXCEPT the Financial Covenant in a cure period. Compliance Certificate Part A, line 10." },
+
+    { "id": "p_specified_equity_contribution", "label": "Specified Equity Contribution", "section_anchor": "8.03(a)", "node_type": "primitive" },
+    { "id": "cure_amount", "label": "Cure Amount", "section_anchor": "8.03(a)", "node_type": "derived_value", "note": "Net Cash Proceeds of a Specified Equity Contribution." },
+    { "id": "mod_cure_frequency", "label": "Cure frequency cap", "section_anchor": "8.03(d)(i)", "node_type": "modifier", "note": "At least 2 clean quarters in any 4; no more than 5 cures over the life of the facility." },
+    { "id": "mod_cure_amount_cap", "label": "Cure amount cap", "section_anchor": "8.03(d)(ii)", "node_type": "modifier", "note": "Cure limited to the amount needed to achieve compliance; excess is not a Cure Amount." },
+    { "id": "mod_no_debt_netting", "label": "No debt netting with cure proceeds", "section_anchor": "8.03(d)(iii)", "node_type": "modifier", "note": "FINDING 2. For the Financial Covenant in any Test Period where the cure is included in EBITDA, cure proceeds may NOT reduce Consolidated Total Debt. Prevents the cure from helping both numerator and denominator." },
+    { "id": "mod_cure_scope", "label": "Cure scope carve-out", "section_anchor": "8.03(d)(v)", "node_type": "modifier", "note": "FINDING 1 driver. Cure counts in EBITDA solely for the Financial Covenant (this and the 3 succeeding Test Periods); disregarded for Applicable Margin, Excess Cash Flow, Available Amount, every EBITDA-based basket, and every other financial ratio, incurrence test, or RP/Investment/Indebtedness/designation condition." },
+    { "id": "covenant_ebitda", "label": "Consolidated EBITDA (cure-adjusted)", "section_anchor": "8.03(c)", "node_type": "derived_value", "note": "= base EBITDA + Cure Amount. Read ONLY by the Financial Covenant leverage computation." },
+
+    { "id": "p_gross_indebtedness", "label": "Indebtedness for borrowed money", "section_anchor": "1.01", "node_type": "primitive", "note": "Borrowed money, capital leases, purchase-money — the gross input to Consolidated Total Debt." },
+    { "id": "p_unrestricted_cash", "label": "Unrestricted Cash", "section_anchor": "1.01", "node_type": "primitive" },
+    { "id": "mod_cash_netting_cap", "label": "Cash netting cap ($30M)", "section_anchor": "1.01", "node_type": "modifier", "note": "Unrestricted Cash netted against debt is capped at $30,000,000 in the Consolidated Total Debt definition." },
+    { "id": "consolidated_total_debt_base", "label": "Consolidated Total Debt (base)", "section_anchor": "1.01", "node_type": "derived_value", "note": "Gross debt minus Unrestricted Cash (capped). Compliance Certificate Part B, line 14." },
+    { "id": "consolidated_total_debt_covenant", "label": "Consolidated Total Debt (Financial Covenant, cure period)", "section_anchor": "5.01 / 8.03(d)(iii)", "node_type": "derived_value", "note": "FINDING 2. The debt figure used in the \u00a75.01 test during a cure period: identical to base EXCEPT cure proceeds are excluded from the cash netting." },
+
+    { "id": "leverage_ratio_base", "label": "Consolidated Total Net Leverage Ratio (base)", "section_anchor": "1.01", "node_type": "derived_value", "note": "= base debt / base EBITDA. The version read by pricing, RP condition, incurrence, investment, ECF, and unrestricted-sub designation." },
+    { "id": "leverage_ratio_covenant", "label": "Consolidated Total Net Leverage Ratio (Financial Covenant)", "section_anchor": "5.01", "node_type": "derived_value", "note": "FINDING 1. = covenant debt / cure-adjusted EBITDA. Read ONLY by the Financial Covenant." },
+
+    { "id": "p_capital_expenditures", "label": "Capital Expenditures", "section_anchor": "1.01", "node_type": "primitive" },
+    { "id": "p_scheduled_principal", "label": "Scheduled principal payments", "section_anchor": "1.01", "node_type": "primitive" },
+    { "id": "p_cash_taxes", "label": "Cash taxes paid", "section_anchor": "1.01", "node_type": "primitive" },
+    { "id": "fixed_charges", "label": "Fixed Charges", "section_anchor": "1.01", "node_type": "derived_value" },
+    { "id": "fccr", "label": "Consolidated Fixed Charge Coverage Ratio", "section_anchor": "1.01", "node_type": "derived_value", "note": "= (base EBITDA \u2212 cash Capex) / Fixed Charges." },
+
+    { "id": "excess_cash_flow", "label": "Excess Cash Flow", "section_anchor": "1.01", "node_type": "derived_value" },
+    { "id": "retained_excess_cash_flow", "label": "Retained Excess Cash Flow", "section_anchor": "1.01", "node_type": "derived_value" },
+    { "id": "cumulative_consolidated_ebitda", "label": "Cumulative Consolidated EBITDA", "section_anchor": "1.01", "node_type": "derived_value" },
+    { "id": "cumulative_fixed_charges", "label": "Cumulative Fixed Charges", "section_anchor": "1.01", "node_type": "derived_value" },
+    { "id": "available_equity_amount", "label": "Available Equity Amount", "section_anchor": "1.01", "node_type": "derived_value", "note": "Excludes any Cure Amount by its own terms." },
+    { "id": "p_starter_amount", "label": "Starter Amount ($20M)", "section_anchor": "1.01", "node_type": "primitive" },
+    { "id": "available_amount", "label": "Available Amount", "section_anchor": "1.01", "node_type": "derived_value", "note": "Starter + 50% of (Cumulative EBITDA \u2212 1.40 \u00d7 Cumulative Fixed Charges) + Available Equity Amount + Retained ECF \u2212 prior utilizations." },
+
+    { "id": "financial_covenant", "label": "Financial Covenant (max leverage)", "section_anchor": "5.01", "node_type": "covenant_test", "note": "The only test that may read the cure-adjusted leverage ratio." },
+    { "id": "applicable_margin", "label": "Applicable Margin / Pricing Level", "section_anchor": "1.01 / 2.05", "node_type": "covenant_test", "note": "Pricing grid keyed to the BASE leverage ratio (cure disregarded per 8.03(d)(v))." },
+    { "id": "rp_leverage_condition", "label": "RP pro forma leverage condition (\u2264 4.50)", "section_anchor": "7.06 proviso (B)", "node_type": "covenant_test", "note": "Gates both RP baskets; uses BASE leverage." },
+    { "id": "rp_basket_ebitda", "label": "RP basket (greater of $24M / 20% EBITDA)", "section_anchor": "7.06(f)", "node_type": "covenant_test" },
+    { "id": "rp_available_amount_basket", "label": "RP basket (Available Amount)", "section_anchor": "7.06(g)", "node_type": "covenant_test" },
+    { "id": "incurrence_test", "label": "Debt Incurrence Test (\u2264 5.00)", "section_anchor": "7.01(h)", "node_type": "covenant_test" },
+    { "id": "debt_basket_ebitda", "label": "Purchase-money / capital-lease basket (greater of $12M / 10% EBITDA)", "section_anchor": "7.01(c)", "node_type": "covenant_test" },
+    { "id": "investment_basket_ebitda", "label": "General investment basket (greater of $15M / 12.5% EBITDA)", "section_anchor": "7.05(f)", "node_type": "covenant_test" },
+    { "id": "investment_pa_leverage", "label": "Permitted Acquisition leverage condition (\u2264 5.25)", "section_anchor": "7.05(g)(iii)", "node_type": "covenant_test" },
+    { "id": "investment_fccr", "label": "Permitted Acquisition FCCR condition (\u2265 1.10)", "section_anchor": "7.05(g)(iv)", "node_type": "covenant_test" },
+    { "id": "investment_available_amount", "label": "Investment basket (Available Amount)", "section_anchor": "7.05(h)", "node_type": "covenant_test" },
+    { "id": "junior_debt_prepay", "label": "Junior debt prepayment (Available Amount)", "section_anchor": "7.07", "node_type": "covenant_test" },
+    { "id": "ecf_percentage", "label": "ECF Percentage (mandatory prepay)", "section_anchor": "2.06(b)", "node_type": "covenant_test", "note": "Sweep percentage keyed to the BASE leverage ratio." },
+    { "id": "unrestricted_sub_designation", "label": "Unrestricted Subsidiary designation (\u2264 5.00)", "section_anchor": "7.11", "node_type": "covenant_test" }
+  ],
+  "edges": [
+    { "src": "consolidated_net_income", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "consolidated_interest_expense", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01(a)" },
+    { "src": "p_provision_for_taxes", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01(b)" },
+    { "src": "p_depreciation_amortization", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01(c)" },
+    { "src": "p_noncash_charges", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01(d)" },
+    { "src": "p_transaction_fees", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01(e)" },
+    { "src": "p_restructuring_costs", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01(f)" },
+    { "src": "p_runrate_synergies", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01(g)" },
+    { "src": "p_noncash_gains", "dst": "consolidated_ebitda_base", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "mod_ebitda_addback_cap", "dst": "consolidated_ebitda_base", "edge_type": "modified_by", "section_anchor": "1.01 proviso" },
+
+    { "src": "p_specified_equity_contribution", "dst": "cure_amount", "edge_type": "depends_on", "section_anchor": "8.03(a)" },
+    { "src": "mod_cure_amount_cap", "dst": "cure_amount", "edge_type": "modified_by", "section_anchor": "8.03(d)(ii)" },
+    { "src": "mod_cure_frequency", "dst": "cure_amount", "edge_type": "modified_by", "section_anchor": "8.03(d)(i)" },
+
+    { "src": "consolidated_ebitda_base", "dst": "covenant_ebitda", "edge_type": "depends_on", "section_anchor": "8.03(c)" },
+    { "src": "cure_amount", "dst": "covenant_ebitda", "edge_type": "depends_on", "section_anchor": "8.03(c)" },
+    { "src": "mod_cure_scope", "dst": "covenant_ebitda", "edge_type": "modified_by", "section_anchor": "8.03(d)(v)" },
+
+    { "src": "p_gross_indebtedness", "dst": "consolidated_total_debt_base", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "p_unrestricted_cash", "dst": "consolidated_total_debt_base", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "mod_cash_netting_cap", "dst": "consolidated_total_debt_base", "edge_type": "modified_by", "section_anchor": "1.01" },
+    { "src": "consolidated_total_debt_base", "dst": "consolidated_total_debt_covenant", "edge_type": "depends_on", "section_anchor": "5.01" },
+    { "src": "mod_no_debt_netting", "dst": "consolidated_total_debt_covenant", "edge_type": "modified_by", "section_anchor": "8.03(d)(iii)" },
+
+    { "src": "consolidated_total_debt_base", "dst": "leverage_ratio_base", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "consolidated_ebitda_base", "dst": "leverage_ratio_base", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "consolidated_total_debt_covenant", "dst": "leverage_ratio_covenant", "edge_type": "depends_on", "section_anchor": "5.01" },
+    { "src": "covenant_ebitda", "dst": "leverage_ratio_covenant", "edge_type": "depends_on", "section_anchor": "5.01" },
+
+    { "src": "consolidated_interest_expense", "dst": "fixed_charges", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "p_scheduled_principal", "dst": "fixed_charges", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "p_cash_taxes", "dst": "fixed_charges", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "consolidated_ebitda_base", "dst": "fccr", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "p_capital_expenditures", "dst": "fccr", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "fixed_charges", "dst": "fccr", "edge_type": "depends_on", "section_anchor": "1.01" },
+
+    { "src": "consolidated_ebitda_base", "dst": "excess_cash_flow", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "consolidated_interest_expense", "dst": "excess_cash_flow", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "p_scheduled_principal", "dst": "excess_cash_flow", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "p_capital_expenditures", "dst": "excess_cash_flow", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "p_cash_taxes", "dst": "excess_cash_flow", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "excess_cash_flow", "dst": "retained_excess_cash_flow", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "leverage_ratio_base", "dst": "ecf_percentage", "edge_type": "reads", "section_anchor": "2.06(b)" },
+    { "src": "excess_cash_flow", "dst": "ecf_percentage", "edge_type": "reads", "section_anchor": "2.06(b)" },
+
+    { "src": "consolidated_ebitda_base", "dst": "cumulative_consolidated_ebitda", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "fixed_charges", "dst": "cumulative_fixed_charges", "edge_type": "depends_on", "section_anchor": "1.01" },
+    { "src": "cumulative_consolidated_ebitda", "dst": "available_amount", "edge_type": "depends_on", "section_anchor": "1.01(b)" },
+    { "src": "cumulative_fixed_charges", "dst": "available_amount", "edge_type": "depends_on", "section_anchor": "1.01(b)" },
+    { "src": "available_equity_amount", "dst": "available_amount", "edge_type": "depends_on", "section_anchor": "1.01(c)" },
+    { "src": "retained_excess_cash_flow", "dst": "available_amount", "edge_type": "depends_on", "section_anchor": "1.01(d)" },
+    { "src": "p_starter_amount", "dst": "available_amount", "edge_type": "depends_on", "section_anchor": "1.01(a)" },
+
+    { "src": "leverage_ratio_covenant", "dst": "financial_covenant", "edge_type": "reads", "section_anchor": "5.01" },
+
+    { "src": "leverage_ratio_base", "dst": "applicable_margin", "edge_type": "reads", "section_anchor": "1.01 / 2.05" },
+    { "src": "leverage_ratio_base", "dst": "rp_leverage_condition", "edge_type": "reads", "section_anchor": "7.06 proviso (B)" },
+    { "src": "leverage_ratio_base", "dst": "incurrence_test", "edge_type": "reads", "section_anchor": "7.01(h)" },
+    { "src": "leverage_ratio_base", "dst": "investment_pa_leverage", "edge_type": "reads", "section_anchor": "7.05(g)(iii)" },
+    { "src": "leverage_ratio_base", "dst": "unrestricted_sub_designation", "edge_type": "reads", "section_anchor": "7.11" },
+
+    { "src": "consolidated_ebitda_base", "dst": "rp_basket_ebitda", "edge_type": "reads", "section_anchor": "7.06(f)" },
+    { "src": "consolidated_ebitda_base", "dst": "debt_basket_ebitda", "edge_type": "reads", "section_anchor": "7.01(c)" },
+    { "src": "consolidated_ebitda_base", "dst": "investment_basket_ebitda", "edge_type": "reads", "section_anchor": "7.05(f)" },
+
+    { "src": "rp_leverage_condition", "dst": "rp_basket_ebitda", "edge_type": "depends_on", "section_anchor": "7.06 proviso (B)" },
+    { "src": "rp_leverage_condition", "dst": "rp_available_amount_basket", "edge_type": "depends_on", "section_anchor": "7.06 proviso (B)" },
+
+    { "src": "available_amount", "dst": "rp_available_amount_basket", "edge_type": "reads", "section_anchor": "7.06(g)" },
+    { "src": "available_amount", "dst": "investment_available_amount", "edge_type": "reads", "section_anchor": "7.05(h)" },
+    { "src": "available_amount", "dst": "junior_debt_prepay", "edge_type": "reads", "section_anchor": "7.07" },
+
+    { "src": "fccr", "dst": "investment_fccr", "edge_type": "reads", "section_anchor": "7.05(g)(iv)" }
+  ]
+}
