@@ -61,7 +61,6 @@ python -m covenant_diff.validator   # graded report against gold_findings.json
 ## Author
 
 Suresh Nageswaran
-firstname AT griddynamics period com
 firstname AT alternativeinvestments period work
 
 ## License
